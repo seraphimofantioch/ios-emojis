@@ -1,17 +1,20 @@
 (function () {
-  // iOS Emojis: swaps Discord's unicode emoji image URLs for Apple emoji PNGs.
+  // iOS Emojis: show Apple emojis in Discord (Revenge / Vendetta-style plugin).
   const { findByProps, findByName } = vendetta.metro;
   const { after } = vendetta.patcher;
   const log = (...a) => vendetta.logger?.log?.("[iOS Emojis]", ...a);
 
+  const storage = vendetta.plugin?.storage ?? {};
+  // "font": message emojis become plain text, drawn by the phone's emoji font
+  //         (Apple emojis if installed with zFont). Default.
+  // "image": message emojis become image-backed nodes loading Apple PNGs.
+  const mode = () => (storage.mode === "image" ? "image" : "font");
+
   // emoji-datasource-apple ships one PNG per emoji, named by unicode codepoints.
   const CDN = "https://cdn.jsdelivr.net/npm/emoji-datasource-apple@15.1.2/img/apple/64/";
-
   const toCodepoints = (str) =>
     Array.from(str, (c) => c.codePointAt(0).toString(16)).join("-");
 
-  // Build the Apple emoji URL from the emoji string when we have it,
-  // otherwise from the codepoints in the original Twemoji URL.
   function appleUrl(arg, original) {
     let name;
     if (typeof arg === "string" && arg.length && !/^https?:/.test(arg)) {
@@ -23,34 +26,12 @@
     return name ? `${CDN}${name}.png` : null;
   }
 
+  // Diagnostics, shown on the plugin's settings page.
+  const diag = [];
+  const note = (title, text) => { diag.push(`${title}: ${text}`); log(title, text); };
+
   const unpatches = [];
 
-  // Diagnostics are kept here and shown on the plugin's settings page,
-  // since toasts vanish too fast to read on a phone.
-  const diag = [];
-  function notify(title, text) {
-    diag.push(`${title}: ${text}`);
-  }
-
-  function Settings() {
-    const { React, ReactNative } = vendetta.metro.common;
-    const { ScrollView, Text } = ReactNative;
-    const [, force] = React.useState(0);
-    React.useEffect(() => {
-      const t = setInterval(() => force((n) => n + 1), 1000);
-      return () => clearInterval(t);
-    }, []);
-    const lines = diag.length ? diag : ["Nothing recorded yet. Open a chat that has an emoji in a message, then come back here."];
-    return React.createElement(
-      ScrollView,
-      { style: { flex: 1, padding: 16 } },
-      ...lines.map((l, i) =>
-        React.createElement(Text, { key: i, selectable: true, style: { color: "#ffffff", fontSize: 14, marginBottom: 12 } }, l)
-      )
-    );
-  }
-
-  // A string made only of emoji characters (no ":name:" text).
   const isEmojiText = (s) =>
     typeof s === "string" && s.length > 0 && s.length < 40 &&
     /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s) && !/[:\s]/.test(s);
@@ -58,7 +39,6 @@
   let loggedSample = false;
 
   // Chat messages on Android are drawn natively from a JSON tree built in JS.
-  // Walk that tree and point every unicode emoji node at the Apple image.
   function fixContent(node, depth = 0) {
     if (!node || typeof node !== "object" || depth > 30) return;
     if (Array.isArray(node)) {
@@ -68,25 +48,24 @@
     const isCustom = node.id && /^\d+$/.test(String(node.id));
     const unicode = [node.surrogate, node.surrogates, node.alt, node.name, node.content]
       .find(isEmojiText);
-    if (!isCustom && unicode && /emoji/i.test(String(node.type ?? ""))) {
+    if (!isCustom && unicode && node.type === "emoji") {
       if (!loggedSample) {
         loggedSample = true;
-        try {
-          const j = JSON.stringify(node);
-          log("sample emoji node", j);
-          notify("Saw emoji", j.slice(0, 600));
-        } catch {}
+        try { note("Saw emoji", JSON.stringify(node).slice(0, 600)); } catch {}
       }
-      const url = appleUrl(unicode);
-      // The native renderer draws "emoji" nodes from Discord's built-in set and
-      // ignores any URL, but it renders "customEmoji" nodes from their src.
-      // So turn the unicode emoji into an image-backed custom emoji node.
-      node.type = "customEmoji";
-      node.id = "0";
-      node.alt = typeof node.content === "string" ? node.content : unicode;
-      node.src = url;
-      node.frozenSrc = url;
-      node.animated = false;
+      if (mode() === "image") {
+        const url = appleUrl(unicode);
+        node.type = "customEmoji";
+        node.id = "0";
+        node.alt = typeof node.content === "string" ? node.content : unicode;
+        node.src = url;
+        node.frozenSrc = url;
+        node.animated = false;
+      } else {
+        for (const k of Object.keys(node)) delete node[k];
+        node.type = "text";
+        node.content = unicode;
+      }
       return;
     }
     for (const key in node) {
@@ -103,7 +82,7 @@
         try {
           if (row?.message?.content) fixContent(row.message.content);
         } catch (e) {
-          log("row patch error", String(e));
+          note("Row patch error", String(e));
         }
         return row;
       })
@@ -111,12 +90,13 @@
     return true;
   }
 
-  function patch(mod, fnName) {
+  // Emoji URL helpers used by pickers/popups (image mode only).
+  function patchUrl(mod, fnName) {
     if (!mod || typeof mod[fnName] !== "function") return false;
     unpatches.push(
       after(fnName, mod, (args, ret) => {
         try {
-          // Only unicode emoji (a string argument); leave custom emoji alone.
+          if (mode() !== "image") return ret;
           if (args[0] && typeof args[0] === "object") return ret;
           return appleUrl(args[0], ret) ?? ret;
         } catch {
@@ -127,10 +107,43 @@
     return true;
   }
 
+  function Settings() {
+    const { React, ReactNative } = vendetta.metro.common;
+    const { ScrollView, Text, Pressable } = ReactNative;
+    const [, force] = React.useState(0);
+    React.useEffect(() => {
+      const t = setInterval(() => force((n) => n + 1), 1000);
+      return () => clearInterval(t);
+    }, []);
+    const h = React.createElement;
+    const btn = (m, label) =>
+      h(
+        Pressable,
+        {
+          key: m,
+          onPress: () => { storage.mode = m; force((n) => n + 1); },
+          style: { padding: 14, marginBottom: 10, borderRadius: 8,
+            backgroundColor: mode() === m ? "#5865f2" : "#3a3c43" },
+        },
+        h(Text, { style: { color: "#fff", fontSize: 15 } }, (mode() === m ? "✓ " : "") + label)
+      );
+    const lines = diag.length ? diag
+      : ["Nothing recorded yet. Open a chat that has an emoji in a message, then come back here."];
+    return h(
+      ScrollView,
+      { style: { flex: 1, padding: 16 } },
+      h(Text, { style: { color: "#fff", fontSize: 16, marginBottom: 10 } },
+        "Mode (reopen the chat after changing):"),
+      btn("font", "Font: use the phone's emoji font (zFont)"),
+      btn("image", "Image: load Apple emoji images"),
+      ...lines.map((l, i) =>
+        h(Text, { key: i, selectable: true, style: { color: "#fff", fontSize: 14, marginTop: 12 } }, l))
+    );
+  }
+
   return {
     default: {
       onLoad() {
-        // Discord's module layout shifts between versions, so try several known shapes.
         const candidates = [
           [findByProps("getURL", "isEmojiDisabled"), "getURL"],
           [findByProps("getURL", "getEmojiColors"), "getURL"],
@@ -142,13 +155,11 @@
         for (const [mod, fn] of candidates) {
           if (!mod || seen.has(mod)) continue;
           seen.add(mod);
-          if (patch(mod, fn)) patched++;
+          if (patchUrl(mod, fn)) patched++;
         }
         let rows = false;
-        try { rows = patchMessages(); } catch (e) { log("row patch failed", String(e)); }
-        const msg = `iOS Emojis: ${patched} emoji hook(s), messages ${rows ? "hooked" : "NOT hooked"}`;
-        log(msg);
-        notify("Loaded", msg);
+        try { rows = patchMessages(); } catch (e) { note("Row patch failed", String(e)); }
+        note("Loaded", `mode ${mode()}, ${patched} emoji hook(s), messages ${rows ? "hooked" : "NOT hooked"}`);
       },
       settings: Settings,
       onUnload() {
