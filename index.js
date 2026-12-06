@@ -36,23 +36,46 @@
     typeof s === "string" && s.length > 0 && s.length < 40 &&
     /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s) && !/[:\s]/.test(s);
 
-  let loggedSample = false;
+  const seenSample = new Set();
+  function sample(kind, obj) {
+    if (seenSample.has(kind)) return;
+    seenSample.add(kind);
+    try { note(kind, JSON.stringify(obj).slice(0, 700)); } catch {}
+  }
 
-  // Chat messages on Android are drawn natively from a JSON tree built in JS.
-  function fixContent(node, depth = 0) {
-    if (!node || typeof node !== "object" || depth > 30) return;
+  const isNode = (n) => n && typeof n === "object" && typeof n.type === "string";
+
+  // Merge neighbouring text nodes so a converted emoji stays on the same line
+  // as the text around it instead of wrapping onto its own line.
+  function mergeText(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const a = arr[i - 1], b = arr[i];
+      if (isNode(a) && isNode(b) && a.type === "text" && b.type === "text" &&
+          Object.keys(a).length === 2 && Object.keys(b).length === 2 &&
+          typeof a.content === "string" && typeof b.content === "string") {
+        a.content += b.content;
+        arr.splice(i, 1);
+      }
+    }
+  }
+
+  // Convert unicode emoji nodes anywhere in a message (body, reply preview...).
+  // Returns true if any converted emoji was marked jumboable (sent alone).
+  function fixContent(node, depth = 0, seen = new Set()) {
+    if (!node || typeof node !== "object" || depth > 14 || seen.has(node)) return false;
+    seen.add(node);
+    let jumbo = false;
     if (Array.isArray(node)) {
-      for (const n of node) fixContent(n, depth + 1);
-      return;
+      for (const n of node) if (fixContent(n, depth + 1, seen)) jumbo = true;
+      if (node.some(isNode)) mergeText(node);
+      return jumbo;
     }
     const isCustom = node.id && /^\d+$/.test(String(node.id));
     const unicode = [node.surrogate, node.surrogates, node.alt, node.name, node.content]
       .find(isEmojiText);
     if (!isCustom && unicode && node.type === "emoji") {
-      if (!loggedSample) {
-        loggedSample = true;
-        try { note("Saw emoji", JSON.stringify(node).slice(0, 600)); } catch {}
-      }
+      sample("Saw emoji", node);
+      jumbo = !!node.jumboable;
       if (mode() === "image") {
         const url = appleUrl(unicode);
         node.type = "customEmoji";
@@ -66,12 +89,27 @@
         node.type = "text";
         node.content = unicode;
       }
-      return;
+      return jumbo;
     }
+    if (node.type === "heading") sample("Saw heading", node);
     for (const key in node) {
       const v = node[key];
-      if (v && typeof v === "object") fixContent(v, depth + 1);
+      if (v && typeof v === "object" && fixContent(v, depth + 1, seen)) jumbo = true;
     }
+    return jumbo;
+  }
+
+  // Emoji-only message: show it big by wrapping it in a level-1 heading.
+  function makeJumbo(content) {
+    if (mode() !== "font" || !Array.isArray(content)) return;
+    const allEmojiText = content.every((n) =>
+      isNode(n) && n.type === "text" && typeof n.content === "string" &&
+      n.content.trim() !== "" ? /^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\s]+$/u.test(n.content) : true);
+    if (!allEmojiText || !content.length) return;
+    const text = content.map((n) => n.content ?? "").join("");
+    content.splice(0, content.length, {
+      type: "heading", level: 1, content: [{ type: "text", content: text }],
+    });
   }
 
   function patchMessages() {
@@ -80,7 +118,15 @@
     unpatches.push(
       after("generate", RowManager.prototype, (_args, row) => {
         try {
-          if (row?.message?.content) fixContent(row.message.content);
+          const msg = row?.message;
+          if (!msg) return row;
+          if (Array.isArray(msg.reactions) && msg.reactions.length) sample("Saw reactions", msg.reactions);
+          if (msg.referencedMessage) sample("Saw reply", msg.referencedMessage);
+          const jumbo = fixContent(msg.content);
+          for (const k of Object.keys(msg)) {
+            if (k !== "content" && msg[k] && typeof msg[k] === "object") fixContent(msg[k]);
+          }
+          if (jumbo) makeJumbo(msg.content);
         } catch (e) {
           note("Row patch error", String(e));
         }
