@@ -40,7 +40,7 @@
   function sample(kind, obj) {
     if (seenSample.has(kind)) return;
     seenSample.add(kind);
-    try { note(kind, JSON.stringify(obj).slice(0, 700)); } catch {}
+    try { note(kind, (typeof obj === "string" ? obj : JSON.stringify(obj)).slice(0, 1200)); } catch {}
   }
 
   const isNode = (n) => n && typeof n === "object" && typeof n.type === "string";
@@ -120,8 +120,13 @@
         try {
           const msg = row?.message;
           if (!msg) return row;
-          if (Array.isArray(msg.reactions) && msg.reactions.length) sample("Saw reactions", msg.reactions);
-          if (msg.referencedMessage) sample("Saw reply", msg.referencedMessage);
+          sample("Message keys", Object.keys(msg).join(", "));
+          for (const k of Object.keys(msg)) {
+            const v = msg[k];
+            if (/reaction/i.test(k) && v && (Array.isArray(v) ? v.length : typeof v === "object")) {
+              sample("Saw reactions", { key: k, value: Array.isArray(v) ? v.slice(0, 2) : v });
+            }
+          }
           const jumbo = fixContent(msg.content);
           for (const k of Object.keys(msg)) {
             if (k !== "content" && msg[k] && typeof msg[k] === "object") fixContent(msg[k]);
