@@ -1,6 +1,5 @@
-// iOS Emojis — Revenge / Vendetta-style plugin (no build step needed).
-// Swaps the URL Discord uses for unicode emoji images with Apple emoji PNGs.
 (function () {
+  // iOS Emojis: swaps Discord's unicode emoji image URLs for Apple emoji PNGs.
   const { findByProps } = vendetta.metro;
   const { after } = vendetta.patcher;
   const log = (...a) => vendetta.logger?.log?.("[iOS Emojis]", ...a);
