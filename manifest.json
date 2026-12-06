@@ -1,0 +1,7 @@
+{
+  "name": "iOS Emojis",
+  "description": "Replaces Discord's Twemoji with Apple/iOS-style emojis everywhere unicode emojis are rendered.",
+  "authors": [{ "name": "you" }],
+  "main": "index.js",
+  "vendetta": { "icon": "ic_emoji_24px" }
+}
