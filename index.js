@@ -112,6 +112,20 @@
     });
   }
 
+  // Reactions carry an image src like "asset:/emoji-1f62d.png" (bundled
+  // Twemoji). Custom-emoji reactions use https URLs in the same field, so
+  // point unicode ones at the Apple image instead.
+  function fixReactions(reactions) {
+    if (!Array.isArray(reactions)) return;
+    for (const r of reactions) {
+      const e = r?.emoji;
+      if (!e || e.id || typeof e.src !== "string") continue;
+      const m = e.src.match(/emoji-([0-9a-f]+(?:-[0-9a-f]+)*)\.png/i);
+      const name = m ? m[1].toLowerCase() : (isEmojiText(e.name) ? toCodepoints(e.name) : null);
+      if (name) e.src = `${CDN}${name}.png`;
+    }
+  }
+
   function patchMessages() {
     const RowManager = findByName("RowManager");
     if (!RowManager?.prototype?.generate) return false;
@@ -127,6 +141,7 @@
               sample("Saw reactions", { key: k, value: Array.isArray(v) ? v.slice(0, 2) : v });
             }
           }
+          fixReactions(msg.reactions);
           const jumbo = fixContent(msg.content);
           for (const k of Object.keys(msg)) {
             if (k !== "content" && msg[k] && typeof msg[k] === "object") fixContent(msg[k]);
