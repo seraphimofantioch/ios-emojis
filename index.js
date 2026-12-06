@@ -25,6 +25,17 @@
 
   const unpatches = [];
 
+  // Dialog that stays until dismissed (toasts vanish too fast on phones).
+  function notify(title, text) {
+    try {
+      vendetta.ui.alerts.showConfirmationAlert({
+        title, content: text, confirmText: "OK", onConfirm: () => {},
+      });
+    } catch {
+      try { vendetta.ui.toasts.showToast(title + ": " + text); } catch {}
+    }
+  }
+
   // A string made only of emoji characters (no ":name:" text).
   const isEmojiText = (s) =>
     typeof s === "string" && s.length > 0 && s.length < 40 &&
@@ -49,7 +60,7 @@
         try {
           const j = JSON.stringify(node);
           log("sample emoji node", j);
-          vendetta.ui.toasts.showToast("iOS Emojis saw: " + j.slice(0, 120));
+          setTimeout(() => notify("iOS Emojis saw", j.slice(0, 400)), 0);
         } catch {}
       }
       const url = appleUrl(unicode);
@@ -117,7 +128,7 @@
         try { rows = patchMessages(); } catch (e) { log("row patch failed", String(e)); }
         const msg = `iOS Emojis: ${patched} emoji hook(s), messages ${rows ? "hooked" : "NOT hooked"}`;
         log(msg);
-        try { vendetta.ui.toasts.showToast(msg); } catch {}
+        setTimeout(() => notify("iOS Emojis loaded", msg), 1500);
       },
       onUnload() {
         unpatches.splice(0).forEach((u) => u());
