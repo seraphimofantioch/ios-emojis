@@ -78,10 +78,16 @@
         } catch {}
       }
       const url = appleUrl(unicode);
-      for (const key of ["src", "url", "frozenSrc"]) {
-        if (typeof node[key] === "string") node[key] = url;
-      }
-      if (!("src" in node) && !("url" in node)) node.src = url;
+      // The native renderer draws "emoji" nodes from Discord's built-in set and
+      // ignores any URL, but it renders "customEmoji" nodes from their src.
+      // So turn the unicode emoji into an image-backed custom emoji node.
+      node.type = "customEmoji";
+      node.id = "0";
+      node.alt = typeof node.content === "string" ? node.content : unicode;
+      node.src = url;
+      node.frozenSrc = url;
+      node.animated = false;
+      return;
     }
     for (const key in node) {
       const v = node[key];
