@@ -18,8 +18,7 @@
 
   const toCodepoints = (str) =>
     Array.from(str, (c) => c.codePointAt(0).toString(16)).join("-");
-  const urlFor = (code) =>
-    source() === "test" ? `asset:/emoji-${code}.png` : `${SOURCES[source()]}${code}.png`;
+  const urlFor = (code) => `${SOURCES[source() === "github" ? "github" : "jsdelivr"]}${code}.png`;
 
   function appleUrl(arg, original) {
     let name;
@@ -43,6 +42,17 @@
   }
 
   const unpatches = [];
+
+  // Real-looking 19-digit snowflake derived from the codepoints, marked with a
+  // fixed prefix so we can recognise our own nodes.
+  const FAKE_PREFIX = "99";
+  function fakeId(code) {
+    let n = 0;
+    for (const ch of code) n = (n * 31 + ch.charCodeAt(0)) % 1e15;
+    return FAKE_PREFIX + String(n).padStart(17, "0");
+  }
+  const isFake = (id) => String(id).startsWith(FAKE_PREFIX) && String(id).length === 19;
+  let realEmoji = null, realReaction = null;
 
   const isEmojiText = (s) =>
     typeof s === "string" && s.length > 0 && s.length < 40 &&
@@ -71,21 +81,36 @@
       if (node.some(isNode)) mergeText(node);
       return jumbo;
     }
-    const isCustom = node.id && /^\d+$/.test(String(node.id)) && node.id !== "0";
+    const isCustom = node.id && /^\d+$/.test(String(node.id)) && !isFake(node.id);
     const unicode = [node.surrogate, node.surrogates, node.alt, node.name, node.content]
       .find(isEmojiText);
-    if (isCustom && /emoji/i.test(String(node.type ?? ""))) sample("Real custom emoji", node);
+    if (isCustom && /emoji/i.test(String(node.type ?? ""))) {
+      sample("Real custom emoji", node);
+      if (!realEmoji && node.src) realEmoji = { id: String(node.id), src: node.src, frozenSrc: node.frozenSrc ?? node.src };
+    }
     if (!isCustom && unicode && node.type === "emoji") {
       sample("Saw emoji", node);
       jumbo = !!node.jumboable;
       if (mode() === "image") {
-        const url = urlFor(toCodepoints(unicode));
+        const code = toCodepoints(unicode);
+        const alt = (typeof node.content === "string" ? node.content : unicode).replace(/:/g, "");
+        const jumboable = !!node.jumboable;
+        for (const k of Object.keys(node)) delete node[k];
+        // Same shape as a real custom emoji node.
         node.type = "customEmoji";
-        node.id = "0";
-        node.alt = typeof node.content === "string" ? node.content : unicode;
-        node.src = url;
-        node.frozenSrc = url;
-        node.animated = false;
+        if (source() === "test") {
+          if (!realEmoji) { node.type = "text"; node.content = unicode; return jumbo; }
+          node.id = realEmoji.id;
+          node.alt = alt;
+          node.src = realEmoji.src;
+          node.frozenSrc = realEmoji.frozenSrc;
+        } else {
+          node.id = fakeId(code);
+          node.alt = alt;
+          node.src = urlFor(code);
+          node.frozenSrc = node.src;
+        }
+        if (jumboable) node.jumboable = true;
         sample("Image node", node);
       } else {
         for (const k of Object.keys(node)) delete node[k];
@@ -120,14 +145,23 @@
     if (!Array.isArray(reactions)) return;
     for (const r of reactions) {
       const e = r?.emoji;
-      if (e?.id && e.id !== "0") sample("Real custom reaction", e);
+      if (e?.id && !isFake(e.id)) {
+        sample("Real custom reaction", e);
+        if (!realReaction && e.src) realReaction = { id: String(e.id), src: e.src };
+      }
       if (mode() !== "image") continue;
       if (!e || e.id || typeof e.src !== "string") continue;
       const m = e.src.match(/emoji-([0-9a-f]+(?:-[0-9a-f]+)*)\.png/i);
       const code = m ? m[1].toLowerCase() : (isEmojiText(e.name) ? toCodepoints(e.name) : null);
       if (!code) continue;
-      e.src = urlFor(code);
-      e.id = "0";
+      if (source() === "test") {
+        if (!realReaction) continue;
+        e.id = realReaction.id;
+        e.src = realReaction.src;
+      } else {
+        e.id = fakeId(code);
+        e.src = urlFor(code);
+      }
       sample("Reaction after", e);
     }
   }
@@ -202,7 +236,7 @@
       title("Image source:"),
       btn("source", "jsdelivr", source(), "jsDelivr"),
       btn("source", "github", source(), "GitHub"),
-      btn("source", "test", source(), "Test: Discord's own images (not Apple)"),
+      btn("source", "test", source(), "Test: show a real server emoji instead (not Apple)"),
       ...diag.map((l, i) =>
         h(Text, { key: i, selectable: true, style: { color: "#fff", fontSize: 14, marginTop: 12 } }, l))
     );
