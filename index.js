@@ -46,7 +46,11 @@
     if (!isCustom && unicode && /emoji/i.test(String(node.type ?? ""))) {
       if (!loggedSample) {
         loggedSample = true;
-        try { log("sample emoji node", JSON.stringify(node)); } catch {}
+        try {
+          const j = JSON.stringify(node);
+          log("sample emoji node", j);
+          vendetta.ui.toasts.showToast("iOS Emojis saw: " + j.slice(0, 120));
+        } catch {}
       }
       const url = appleUrl(unicode);
       for (const key of ["src", "url", "frozenSrc"]) {
@@ -109,8 +113,11 @@
           seen.add(mod);
           if (patch(mod, fn)) patched++;
         }
-        log(`patched ${patched} emoji URL function(s)`);
-        log(`message rows patched: ${patchMessages()}`);
+        let rows = false;
+        try { rows = patchMessages(); } catch (e) { log("row patch failed", String(e)); }
+        const msg = `iOS Emojis: ${patched} emoji hook(s), messages ${rows ? "hooked" : "NOT hooked"}`;
+        log(msg);
+        try { vendetta.ui.toasts.showToast(msg); } catch {}
       },
       onUnload() {
         unpatches.splice(0).forEach((u) => u());
