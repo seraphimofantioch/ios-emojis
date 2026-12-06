@@ -25,15 +25,29 @@
 
   const unpatches = [];
 
-  // Dialog that stays until dismissed (toasts vanish too fast on phones).
+  // Diagnostics are kept here and shown on the plugin's settings page,
+  // since toasts vanish too fast to read on a phone.
+  const diag = [];
   function notify(title, text) {
-    try {
-      vendetta.ui.alerts.showConfirmationAlert({
-        title, content: text, confirmText: "OK", onConfirm: () => {},
-      });
-    } catch {
-      try { vendetta.ui.toasts.showToast(title + ": " + text); } catch {}
-    }
+    diag.push(`${title}: ${text}`);
+  }
+
+  function Settings() {
+    const { React, ReactNative } = vendetta.metro.common;
+    const { ScrollView, Text } = ReactNative;
+    const [, force] = React.useState(0);
+    React.useEffect(() => {
+      const t = setInterval(() => force((n) => n + 1), 1000);
+      return () => clearInterval(t);
+    }, []);
+    const lines = diag.length ? diag : ["Nothing recorded yet. Open a chat that has an emoji in a message, then come back here."];
+    return React.createElement(
+      ScrollView,
+      { style: { flex: 1, padding: 16 } },
+      ...lines.map((l, i) =>
+        React.createElement(Text, { key: i, selectable: true, style: { color: "#ffffff", fontSize: 14, marginBottom: 12 } }, l)
+      )
+    );
   }
 
   // A string made only of emoji characters (no ":name:" text).
@@ -60,7 +74,7 @@
         try {
           const j = JSON.stringify(node);
           log("sample emoji node", j);
-          setTimeout(() => notify("iOS Emojis saw", j.slice(0, 400)), 0);
+          notify("Saw emoji", j.slice(0, 600));
         } catch {}
       }
       const url = appleUrl(unicode);
@@ -128,8 +142,9 @@
         try { rows = patchMessages(); } catch (e) { log("row patch failed", String(e)); }
         const msg = `iOS Emojis: ${patched} emoji hook(s), messages ${rows ? "hooked" : "NOT hooked"}`;
         log(msg);
-        setTimeout(() => notify("iOS Emojis loaded", msg), 1500);
+        notify("Loaded", msg);
       },
+      settings: Settings,
       onUnload() {
         unpatches.splice(0).forEach((u) => u());
       },
