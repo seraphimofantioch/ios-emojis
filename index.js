@@ -74,6 +74,7 @@
     const isCustom = node.id && /^\d+$/.test(String(node.id)) && node.id !== "0";
     const unicode = [node.surrogate, node.surrogates, node.alt, node.name, node.content]
       .find(isEmojiText);
+    if (isCustom && /emoji/i.test(String(node.type ?? ""))) sample("Real custom emoji", node);
     if (!isCustom && unicode && node.type === "emoji") {
       sample("Saw emoji", node);
       jumbo = !!node.jumboable;
@@ -119,6 +120,8 @@
     if (!Array.isArray(reactions)) return;
     for (const r of reactions) {
       const e = r?.emoji;
+      if (e?.id && e.id !== "0") sample("Real custom reaction", e);
+      if (mode() !== "image") continue;
       if (!e || e.id || typeof e.src !== "string") continue;
       const m = e.src.match(/emoji-([0-9a-f]+(?:-[0-9a-f]+)*)\.png/i);
       const code = m ? m[1].toLowerCase() : (isEmojiText(e.name) ? toCodepoints(e.name) : null);
