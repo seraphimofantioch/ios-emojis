@@ -1,6 +1,6 @@
 (function () {
   // iOS Emojis: swaps Discord's unicode emoji image URLs for Apple emoji PNGs.
-  const { findByProps } = vendetta.metro;
+  const { findByProps, findByName } = vendetta.metro;
   const { after } = vendetta.patcher;
   const log = (...a) => vendetta.logger?.log?.("[iOS Emojis]", ...a);
 
@@ -24,6 +24,57 @@
   }
 
   const unpatches = [];
+
+  // A string made only of emoji characters (no ":name:" text).
+  const isEmojiText = (s) =>
+    typeof s === "string" && s.length > 0 && s.length < 40 &&
+    /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s) && !/[:\s]/.test(s);
+
+  let loggedSample = false;
+
+  // Chat messages on Android are drawn natively from a JSON tree built in JS.
+  // Walk that tree and point every unicode emoji node at the Apple image.
+  function fixContent(node, depth = 0) {
+    if (!node || typeof node !== "object" || depth > 30) return;
+    if (Array.isArray(node)) {
+      for (const n of node) fixContent(n, depth + 1);
+      return;
+    }
+    const isCustom = node.id && /^\d+$/.test(String(node.id));
+    const unicode = [node.surrogate, node.surrogates, node.alt, node.name, node.content]
+      .find(isEmojiText);
+    if (!isCustom && unicode && /emoji/i.test(String(node.type ?? ""))) {
+      if (!loggedSample) {
+        loggedSample = true;
+        try { log("sample emoji node", JSON.stringify(node)); } catch {}
+      }
+      const url = appleUrl(unicode);
+      for (const key of ["src", "url", "frozenSrc"]) {
+        if (typeof node[key] === "string") node[key] = url;
+      }
+      if (!("src" in node) && !("url" in node)) node.src = url;
+    }
+    for (const key in node) {
+      const v = node[key];
+      if (v && typeof v === "object") fixContent(v, depth + 1);
+    }
+  }
+
+  function patchMessages() {
+    const RowManager = findByName("RowManager");
+    if (!RowManager?.prototype?.generate) return false;
+    unpatches.push(
+      after("generate", RowManager.prototype, (_args, row) => {
+        try {
+          if (row?.message?.content) fixContent(row.message.content);
+        } catch (e) {
+          log("row patch error", String(e));
+        }
+        return row;
+      })
+    );
+    return true;
+  }
 
   function patch(mod, fnName) {
     if (!mod || typeof mod[fnName] !== "function") return false;
@@ -59,6 +110,7 @@
           if (patch(mod, fn)) patched++;
         }
         log(`patched ${patched} emoji URL function(s)`);
+        log(`message rows patched: ${patchMessages()}`);
       },
       onUnload() {
         unpatches.splice(0).forEach((u) => u());
